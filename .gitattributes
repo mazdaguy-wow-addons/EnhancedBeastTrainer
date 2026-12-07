@@ -1,0 +1,2 @@
+# Store files exactly as they are (the add-on mixes Windows and Unix line endings; WoW reads both)
+* -text

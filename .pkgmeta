@@ -1,0 +1,11 @@
+# BigWigs packager settings: https://github.com/BigWigsMods/packager/wiki/Preparing-the-PKGMETA-File
+package-as: BeastTrainer
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+# kept in the repository, left out of the zip players download
+ignore:
+  - tools
+  - README.md

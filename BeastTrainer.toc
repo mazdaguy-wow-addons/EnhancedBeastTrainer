@@ -1,0 +1,25 @@
+## Interface: 11508, 11509
+## Title: Enhanced Beast Trainer
+## IconTexture: Interface\Icons\Ability_Hunter_BeastCall02
+## Notes: A larger two-pane Beast Training window: what your pet can train, what it is waiting on, and which ranks you still have to learn.|n|n|cff8c8c8cOptional: Hunter's Field Guide, to see which beasts teach each rank.|r
+## Version: @project-version@
+## Author: mazdaguy-dev
+## X-License: GPL-3.0-or-later
+## X-Website: https://github.com/mazdaguy-wow-addons/BeastTrainer
+## OptionalDeps: HuntersFieldGuide, Skillet-Classic
+## SavedVariables: BeastTrainerDB
+## SavedVariablesPerCharacter: BeastTrainerCharDB
+
+libs\LibStub\LibStub.lua
+libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
+libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
+libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
+Compat.lua
+Data.lua
+Core.lua
+Pets.lua
+HostCraft.lua
+TrainingWindow.lua
+Toast.lua
+Options.lua
+Minimap.lua

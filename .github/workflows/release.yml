@@ -1,0 +1,27 @@
+# Packages the add-on and uploads it to CurseForge (and a GitHub release) when a version tag is pushed.
+#   git tag -a v3.7.0 -m "3.7.0" && git push origin v3.7.0
+# A tag with "beta" or "alpha" in it (v3.7.0-beta1) is uploaded as a beta or alpha file.
+name: Package and release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+      GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Package and upload
+        uses: BigWigsMods/packager@v2
