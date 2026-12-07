@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Enhanced Beast Trainer
-## IconTexture: Interface\Icons\Ability_Hunter_BeastCall02
+## IconTexture: Interface\AddOns\BeastTrainer\media\icon
 ## Notes: A larger two-pane Beast Training window: what your pet can train, what it is waiting on, and which ranks you still have to learn.|n|n|cff8c8c8cShows which beasts teach each rank, from Trueshot Lodge's data or Hunter's Field Guide.|r
 ## Version: @project-version@
 ## Author: mazdaguy-dev

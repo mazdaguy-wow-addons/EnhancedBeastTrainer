@@ -1,7 +1,7 @@
 local _, ns = ...
 if select(2, UnitClass("player")) ~= "HUNTER" then return end
 
--- Minimap button, with Beast Training's icon: the standard LibDBIcon button most addons use.
+-- Minimap button, with the addon's own paw icon (media/icon.tga): the standard LibDBIcon button most addons use.
 -- Left-click: open the options (right-click does nothing). LibDBIcon handles
 -- dragging around the minimap and remembers the spot. It can't open Beast Training itself: only
 -- Blizzard's secure buttons may cast a spell, and the game won't attach those to the minimap.
@@ -11,8 +11,7 @@ local MB = {}
 ns.Minimap = MB
 
 local NAME = "EnhancedBeastTrainer"
-local BEAST_TRAINING_ID = 5149
-local FALLBACK_ICON = "Interface\\Icons\\Ability_Hunter_BeastCall02"
+local ICON = "Interface\\AddOns\\BeastTrainer\\media\\icon"
 
 local LDB = LibStub and LibStub("LibDataBroker-1.1", true)
 local DBIcon = LibStub and LibStub("LibDBIcon-1.0", true)
@@ -25,7 +24,7 @@ end
 local launcher = LDB and LDB:NewDataObject(NAME, {
   type = "launcher",
   label = "Enhanced Beast Trainer",
-  icon = FALLBACK_ICON,
+  icon = ICON,
   OnClick = function(_, mouseButton)
     if mouseButton == "LeftButton" then
       ns.Options.Open()
@@ -62,7 +61,6 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
 events:SetScript("OnEvent", function()
   if not (ns.db and launcher and DBIcon) then return end
-  launcher.icon = ns.SpellIcon(BEAST_TRAINING_ID) or FALLBACK_ICON
   local s = settings()
   s.angle = nil -- from the earlier secure button
   DBIcon:Register(NAME, launcher, s)
