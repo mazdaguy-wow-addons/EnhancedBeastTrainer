@@ -6,6 +6,7 @@
 ## Author: mazdaguy-dev
 ## X-License: GPL-3.0-or-later
 ## X-Website: https://github.com/mazdaguy-wow-addons/EnhancedBeastTrainer
+## X-Curse-Project-ID: 1858716
 ## OptionalDeps: HuntersFieldGuide, Skillet-Classic
 ## SavedVariables: BeastTrainerDB
 ## SavedVariablesPerCharacter: BeastTrainerCharDB
