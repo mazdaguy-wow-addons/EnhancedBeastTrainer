@@ -1,6 +1,6 @@
 # Enhanced Beast Trainer
 
-A larger, clearer Beast Training window for Hunters on **WoW Forever** (also works on Classic Era).
+A larger, clearer Beast Training window for Hunters on **WoW Forever**.
 
 When you open Beast Training, Enhanced Beast Trainer shows it as one big two-pane window:
 
@@ -43,6 +43,11 @@ Note: the green **Code → Download ZIP** button on GitHub gives the development
 ## Bugs and ideas
 
 Open an [issue](https://github.com/mazdaguy-wow-addons/EnhancedBeastTrainer/issues). For bugs, include the output of `/beasttrainer debug` and any error text (from BugSack, for example).
+
+## Classic Era
+
+Classic Era support is paused. The last version that supports it (3.7.0) is kept on the
+[`classic-era`](https://github.com/mazdaguy-wow-addons/EnhancedBeastTrainer/tree/classic-era) branch.
 
 ## Credits
 

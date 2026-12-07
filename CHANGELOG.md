@@ -1,5 +1,9 @@
 # Enhanced Beast Trainer
 
+## 3.7.1
+
+- WoW Forever only: Classic Era support is paused. 3.7.0 (on the `classic-era` branch) is the last version for Classic Era.
+
 ## 3.7.0
 
 First public release, for WoW Forever (also runs on Classic Era).
