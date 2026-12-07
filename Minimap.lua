@@ -11,7 +11,7 @@ local MB = {}
 ns.Minimap = MB
 
 local NAME = "EnhancedBeastTrainer"
-local ICON = "Interface\\AddOns\\BeastTrainer\\media\\icon"
+local ICON = "Interface\\AddOns\\EnhancedBeastTrainer\\media\\icon"
 
 local LDB = LibStub and LibStub("LibDataBroker-1.1", true)
 local DBIcon = LibStub and LibStub("LibDBIcon-1.0", true)

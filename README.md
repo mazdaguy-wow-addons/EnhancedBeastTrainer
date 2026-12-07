@@ -24,8 +24,8 @@ You still train with Blizzard's own **Train** button, which is moved onto the ne
 ## Install
 
 - **CurseForge app**: search for *Enhanced Beast Trainer* with WoW Forever selected.
-- **By hand**: download the zip from [Releases](https://github.com/mazdaguy-wow-addons/BeastTrainer/releases) and extract it into
-  `World of Warcraft\_forever_\Interface\AddOns`, so that you get `AddOns\BeastTrainer\BeastTrainer.toc`.
+- **By hand**: download the zip from [Releases](https://github.com/mazdaguy-wow-addons/EnhancedBeastTrainer/releases) and extract it into
+  `World of Warcraft\_forever_\Interface\AddOns`, so that you get `AddOns\EnhancedBeastTrainer\EnhancedBeastTrainer.toc`.
 
 Note: the green **Code → Download ZIP** button on GitHub gives the development files, not a ready-to-play add-on. Use a release.
 
@@ -42,7 +42,7 @@ Note: the green **Code → Download ZIP** button on GitHub gives the development
 
 ## Bugs and ideas
 
-Open an [issue](https://github.com/mazdaguy-wow-addons/BeastTrainer/issues). For bugs, include the output of `/beasttrainer debug` and any error text (from BugSack, for example).
+Open an [issue](https://github.com/mazdaguy-wow-addons/EnhancedBeastTrainer/issues). For bugs, include the output of `/beasttrainer debug` and any error text (from BugSack, for example).
 
 ## Credits
 

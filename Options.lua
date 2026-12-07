@@ -237,7 +237,7 @@ local function createPanel()
 
   local title = label(content, "GameFontNormalLarge", "Enhanced Beast Trainer")
   place(title)
-  local version = GetAddOnMetadata("BeastTrainer", "Version")
+  local version = GetAddOnMetadata("EnhancedBeastTrainer", "Version")
   note(version and ("Version " .. version) or "")
 
   -- Training window

@@ -1,5 +1,5 @@
 # BigWigs packager settings: https://github.com/BigWigsMods/packager/wiki/Preparing-the-PKGMETA-File
-package-as: BeastTrainer
+package-as: EnhancedBeastTrainer
 
 manual-changelog:
   filename: CHANGELOG.md

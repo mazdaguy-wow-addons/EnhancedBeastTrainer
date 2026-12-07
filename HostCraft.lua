@@ -127,7 +127,7 @@ local function trace(what, withStack, keepOurs)
     local from = {}
     for line in tostring(debugstack(3, 4, 0)):gmatch("[^\n]+") do
       local file, lnum = line:match("AddOns/([^%]]+)%]?:(%d+)")
-      if file and (keepOurs or not file:find("^BeastTrainer/HostCraft")) then from[#from + 1] = file .. ":" .. lnum end
+      if file and (keepOurs or not file:find("^EnhancedBeastTrainer/HostCraft")) then from[#from + 1] = file .. ":" .. lnum end
     end
     if #from > 0 then entry = entry .. "  <- " .. table.concat(from, " < ") end
   end
