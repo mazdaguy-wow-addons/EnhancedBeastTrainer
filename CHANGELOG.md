@@ -1,5 +1,10 @@
 # Enhanced Beast Trainer
 
+## Unreleased
+
+- Planner: free ranks read "rank 3, free" (not "free TP").
+- The right pane's text starts at the top in the Planner and My pets, without the empty band left by the ability header.
+
 ## 3.8.0
 
 - **Planner** (new button at the bottom of the window): plan the abilities and ranks a pet should end up with, like a talent calculator.

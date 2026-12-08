@@ -535,10 +535,28 @@ local function writeUntrain()
   writer:Pair("Left after that", left, left >= 0 and WHITE or RED)
 end
 
+-- The ability header (icon, name, buttons) belongs to a rank. Without it (My pets, the planner,
+-- nothing selected) the text starts at the top of the pane, not under an empty band.
+local function showDetailHeader(shown)
+  if detailScroll.headerShown == shown then return end
+  detailScroll.headerShown = shown
+  frame.detailHeader:SetShown(shown)
+  frame.detailDivider:SetShown(shown)
+  detailScroll:ClearAllPoints()
+  detailScroll:SetPoint("TOPLEFT", 12, shown and -70 or -12)
+  detailScroll:SetPoint("BOTTOMRIGHT", -28, 8)
+end
+
+-- Training points as text: "15 TP", "free", "? TP"
+local function tpText(cost)
+  if cost == nil then return "? TP" end
+  return cost == 0 and "free" or (cost .. " TP")
+end
+
 -- "My pets": every pet this character has had out, with what it knew then
 local function renderPets()
   writer:Reset()
-  frame.detailHeader:Hide()
+  showDetailHeader(false)
   writer:AddHeading("My pets")
   writer:AddLine("Abilities are remembered while a pet is out; stabled pets can't be read until you summon them.",
     LABEL[1], LABEL[2], LABEL[3])
@@ -591,7 +609,7 @@ local function renderDetail(e)
   writer:Reset()
   local header = frame.detailHeader
   if not e then
-    header:Hide()
+    showDetailHeader(false)
     local listed = false
     for _, d in ipairs(display) do
       if not d.header then listed = true break end
@@ -603,7 +621,7 @@ local function renderDetail(e)
     return
   end
 
-  header:Show()
+  showDetailHeader(true)
   header.icon:SetTexture(iconOf(e))
   header.name:SetText(("%s  %sRank %d|r"):format(e.ability, hex(LABEL), e.rank))
   local sc = STATUS_COLOR[e.status]
@@ -1499,7 +1517,7 @@ end
 
 renderPlanner = function()
   writer:Reset()
-  frame.detailHeader:Hide()
+  showDetailHeader(false)
   local plan = currentPlan()
   local P = ns.Pets
   local rec = P.TargetRecord(planTarget)
@@ -1508,7 +1526,7 @@ renderPlanner = function()
     local ability, info = planSelected, ns.Abilities[planSelected]
     local rank, max = plan.ranks[ability] or 0, P.MaxRankAt(ability, plan.level)
     writer:Line(ability, { 1, 0.82, 0 }, "GameFontNormalLarge")
-    writer:AddLine(rank > 0 and ("Planned: rank %d of %d, %s TP"):format(rank, #info.levels, tostring(ns.costOf(ability, rank) or "?"))
+    writer:AddLine(rank > 0 and ("Planned: rank %d of %d, %s"):format(rank, #info.levels, tpText(ns.costOf(ability, rank)))
       or "Not in the plan.", LABEL[1], LABEL[2], LABEL[3])
     local have = petRankFor(ability)
     if have and have > 0 then
@@ -1587,7 +1605,7 @@ renderPlanner = function()
     writer:AddHeading("Abilities")
     for _, s in ipairs(summary) do
       local cost = ns.costOf(s[1], s[2])
-      writer:Pair(s[1], ("rank %d, %s TP"):format(s[2], cost == nil and "?" or cost == 0 and "free" or tostring(cost)))
+      writer:Pair(s[1], ("rank %d, %s"):format(s[2], tpText(cost)))
     end
   else
     writer:Space(8)
@@ -1942,6 +1960,7 @@ local function createFrame()
   divider:SetHeight(1)
   divider:SetPoint("TOPLEFT", 10, -62)
   divider:SetPoint("TOPRIGHT", -10, -62)
+  frame.detailDivider = divider
 
   detailScroll, detailContent = makeScroll("BeastTrainerDetailScroll", right)
   detailScroll:SetPoint("TOPLEFT", 12, -70)
