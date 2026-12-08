@@ -15,6 +15,7 @@ You still train with Blizzard's own **Train** button, which is moved onto the ne
 
 - **My pets**: remembers each pet's abilities (recorded while it's out, so you can still check them while it's in the stable), the abilities you plan for it, and what its next untraining will cost.
 - **Training point forecast**: how many points your pet will have as it levels and gains loyalty.
+- **Planner**: plan your pet's abilities and ranks like a talent calculator, within the points it has at max loyalty (300 at level 60), so none are wasted. Plan for any of your pets, or for a family you haven't tamed yet.
 - **"Ready to train" reminder** when a new rank becomes trainable.
 - **A toast** when you learn a new rank from a tamed beast, with a choice of sounds.
 - **Ask before teaching a new ability**, showing its training point cost first (optional).

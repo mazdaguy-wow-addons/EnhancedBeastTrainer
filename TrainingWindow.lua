@@ -404,7 +404,8 @@ local writer = { y = 0, n = 0, nd = 0, lines = {}, doubles = {} }
 function writer:Reset()
   for _, fs in ipairs(self.lines) do fs:Hide() end
   for _, d in ipairs(self.doubles) do d[1]:Hide(); d[2]:Hide() end
-  self.y, self.n, self.nd = 0, 0, 0
+  for _, fs in ipairs(self.cells or {}) do fs:Hide() end
+  self.y, self.n, self.nd, self.nc = 0, 0, 0, 0
 end
 
 function writer:Width() return math.max(50, detailScroll:GetWidth() - 6) end
@@ -468,6 +469,34 @@ end
 
 function writer:Space(h) self.y = self.y + (h or 8) end
 
+-- A table row: texts in columns, each a share of the width (fractions summing to 1)
+writer.cells = {}
+function writer:Columns(texts, widths, colors, font)
+  local width, x, tallest = self:Width(), 0, 0
+  self.nc = (self.nc or 0)
+  for i, text in ipairs(texts) do
+    self.nc = self.nc + 1
+    local fs = self.cells[self.nc]
+    if not fs then
+      fs = detailContent:CreateFontString(nil, "OVERLAY")
+      self.cells[self.nc] = fs
+    end
+    fs:SetFontObject(font or "GameFontHighlightSmall")
+    fs:SetWidth(width * widths[i] - 4)
+    fs:SetJustifyH(i == 1 and "LEFT" or "RIGHT")
+    fs:SetWordWrap(false)
+    fs:ClearAllPoints()
+    fs:SetPoint("TOPLEFT", detailContent, "TOPLEFT", x, -self.y)
+    fs:SetText(text)
+    local c = colors and colors[i] or WHITE
+    fs:SetTextColor(c[1], c[2], c[3])
+    fs:Show()
+    tallest = math.max(tallest, fs:GetStringHeight())
+    x = x + width * widths[i]
+  end
+  self.y = self.y + tallest + 3
+end
+
 local STATUS_TEXT = {
   ready = "Ready to train",
   level = "Your pet is not high enough level",
@@ -495,18 +524,14 @@ local function writeUntrain()
   local total, spent = ns.TrainingPoints()
   if not total then return end
   writer:Pair("Points back", ("%d  (you would have %d)"):format(spent, total))
-  local plan = P.Plan(rec)
-  if #plan == 0 then
-    writer:AddLine("Add abilities to this pet's plan to see what re-teaching them costs.", LABEL[1], LABEL[2], LABEL[3])
+  local summary, plan = P.PlanSummary(rec)
+  if #summary == 0 then
+    writer:AddLine("Make this pet's plan in the Planner to see what re-teaching it costs.", LABEL[1], LABEL[2], LABEL[3])
     return
   end
-  local planCost, planComplete = P.CostOf(plan)
-  local passives = P.Passives()
-  local passiveCost, passiveComplete = P.CostOf(passives)
-  local function tp(n, complete) return (complete and "%d TP" or "at least %d TP"):format(n) end
-  writer:Pair("Re-teach the plan", tp(planCost, planComplete))
-  if #passives > 0 then writer:Pair("Re-teach its passives", tp(passiveCost, passiveComplete)) end
-  local left = total - planCost - passiveCost
+  local planCost, planComplete = P.PlanCost(plan)
+  writer:Pair("Re-teach the plan", (planComplete and "%d TP" or "at least %d TP"):format(planCost))
+  local left = total - planCost
   writer:Pair("Left after that", left, left >= 0 and WHITE or RED)
 end
 
@@ -545,7 +570,7 @@ local function renderPets()
     else
       writer:Pair("Abilities", "not seen yet: summon it once", GREY)
     end
-    local plan = ns.Pets.Plan(rec)
+    local plan = ns.Pets.PlanSummary(rec)
     if #plan > 0 then writer:Pair("Plan", table.concat(plan, ", ")) end
     if (rec.untrains or 0) > 0 or rec.offeredUntrainCost then
       local cost = ns.Pets.UntrainCost(rec)
@@ -557,8 +582,11 @@ local function renderPets()
 end
 
 local petsMode = false -- the detail pane shows "My pets"
+local plannerMode = false -- the planner covers the list, and the detail pane shows the plan
+local renderPlanner -- (the planner's detail pane, further down)
 
 local function renderDetail(e)
+  if plannerMode then return renderPlanner() end
   if petsMode then return renderPets() end
   writer:Reset()
   local header = frame.detailHeader
@@ -585,22 +613,8 @@ local function renderDetail(e)
   if sourceWindow then header.fieldGuide:SetText(sourceWindow) end
   header.fieldGuide:SetShown(sourceWindow ~= nil)
 
-  -- "Add to plan": active abilities this pet can learn
-  local plannable = not e.passive and e.status ~= "family" and UnitExists("pet") and ns.Pets.CurrentKey() ~= nil
-  header.plan:SetShown(plannable)
-  if plannable then
-    local inPlan = ns.Pets.InPlan(e.ability)
-    header.plan:SetText(inPlan and "Remove from plan" or "Add to plan")
-    header.plan:SetEnabled(inPlan or not ns.SlotsFull(#ns.Pets.Plan()))
-    header.plan:ClearAllPoints()
-    if header.fieldGuide:IsShown() then
-      header.plan:SetPoint("TOPRIGHT", header.fieldGuide, "BOTTOMRIGHT", 0, -4)
-    else
-      header.plan:SetPoint("TOPRIGHT", 0, -2)
-    end
-  end
   -- the text column ends where the button column begins
-  local reserve = (header.fieldGuide:IsShown() or plannable) and (HEADER_BUTTON_W + 8) or 0
+  local reserve = header.fieldGuide:IsShown() and (HEADER_BUTTON_W + 8) or 0
   header.name:ClearAllPoints()
   header.name:SetPoint("TOPLEFT", header.iconButton, "TOPRIGHT", 10, -1)
   header.name:SetPoint("TOPRIGHT", header, "TOPRIGHT", -reserve, -3)
@@ -807,7 +821,8 @@ local function setRow(row, e)
   row.name:SetPoint("LEFT", row.icon, "RIGHT", 5, 0)
   row.name:SetFontObject("GameFontHighlight")
   local c = STATUS_COLOR[e.status]
-  local star = ns.Pets.InPlan(e.ability) and "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:12|t " or ""
+  local planned = ns.Pets.PlannedRank(e.ability)
+  local star = planned and e.rank <= planned and"|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:12|t " or ""
   local here = ""
   if (e.status == "unlearned" or e.status == "upcoming" or (e.status == "family" and not e.hunterKnows))
       and ns.teachersHere(e.ability, e.rank) > 0 then
@@ -1098,9 +1113,11 @@ local function openConfirm(e)
     lines[#lines + 1] = ("After this, your pet can learn %d more active %s."):format(left,
       left == 1 and "ability" or "abilities")
   end
-  local plan = ns.Pets.Plan()
-  if #plan > 0 and not ns.Pets.InPlan(e.ability) then
-    lines[#lines + 1] = hex(ORANGE) .. ("Not in this pet's plan (%s).|r"):format(table.concat(plan, ", "))
+  local planned = ns.Pets.PlannedRank(e.ability)
+  if planned == 0 then
+    lines[#lines + 1] = hex(ORANGE) .. ("Not in this pet's plan (%s).|r"):format(table.concat(ns.Pets.PlanSummary(), ", "))
+  elseif planned and e.rank > planned then
+    lines[#lines + 1] = hex(ORANGE) .. ("Above this pet's plan, which stops at rank %d: the extra points are spent for nothing.|r"):format(planned)
   end
   lines[#lines + 1] = "|cff8c8c8cPassive abilities and higher ranks don't use a slot.|r"
   box.body:SetText(table.concat(lines, "\n"))
@@ -1124,6 +1141,489 @@ local function placeOverHost()
   if windowParent() ~= host and host.GetEffectiveScale then
     frame:SetScale(host:GetEffectiveScale() / windowParent():GetEffectiveScale())
   end
+end
+
+---------------------------------------------------------------------------
+-- The planner: like a talent calculator, plan the rank of each ability a pet should end up with,
+-- within the points it has at max loyalty (level x 5), so none are wasted. The plan is in Pets.lua.
+---------------------------------------------------------------------------
+
+local planner        -- the panel over the list
+local planTarget     -- what is planned: a pet's key, or "family:<family>"
+local planSelected   -- the ability selected in the planner
+local planRows = {}
+local PLAN_ROW_H = 22
+
+local function planTargetName(target)
+  local rec = ns.Pets.TargetRecord(target)
+  if rec then return ("%s (%s)"):format(rec.name or "?", rec.family or "?") end
+  return ("Any %s"):format(ns.Pets.TargetFamily(target) or "?")
+end
+
+-- The plan on screen; a pet that was forgotten (released) falls back to the default
+local function currentPlan()
+  if not planTarget or not ns.Pets.TargetFamily(planTarget) then
+    planTarget = ns.Pets.DefaultTarget()
+  end
+  return ns.Pets.PlanFor(planTarget), planTarget
+end
+
+-- How the pet planned for stands with an ability: what it has now (nil: a family plan)
+local function petRankFor(ability)
+  local rec = ns.Pets.TargetRecord(planTarget)
+  if not rec then return nil end
+  return rec.abilities and rec.abilities[ability] or 0
+end
+
+local function changeRank(ability, delta, all)
+  local plan = currentPlan()
+  local rank = plan.ranks[ability] or 0
+  local max = ns.Pets.MaxRankAt(ability, plan.level)
+  if all then rank = delta > 0 and max or 0 else rank = rank + delta end
+  if delta > 0 then
+    -- not past the budget: the highest rank that still fits
+    local spent = ns.Pets.PlanCost(plan) - (ns.costOf(ability, plan.ranks[ability] or 0) or 0)
+    local budget = ns.Pets.PlanBudget(plan)
+    while rank > (plan.ranks[ability] or 0) and spent + (ns.costOf(ability, rank) or 0) > budget do rank = rank - 1 end
+  end
+  ns.Pets.SetPlanRank(plan, ability, rank)
+  planSelected = ability
+  W.Refresh()
+end
+
+-- What a rank does, in the game's words ("Increases your pet's armor by 240."). The client may not
+-- have a spell's text yet: it is asked for once, and the planner redraws when it arrives.
+local descRequested = {}
+local function rankDescription(ability, rank)
+  local info = ns.Abilities[ability]
+  local id = info and info.spells and info.spells[rank]
+  if not id then return nil end
+  local text
+  if C_Spell and C_Spell.GetSpellDescription then text = C_Spell.GetSpellDescription(id) end
+  if (not text or text == "") and GetSpellDescription then text = GetSpellDescription(id) end
+  if text and text ~= "" then return text end
+  if not descRequested[id] and Spell and Spell.CreateFromSpellID then
+    descRequested[id] = true
+    local spell = Spell:CreateFromSpellID(id)
+    if spell and not spell:IsSpellEmpty() then
+      spell:ContinueOnSpellLoad(function() if plannerMode and active then W.Refresh() end end)
+    end
+  end
+  return nil
+end
+
+local function planRowColor(ability, rank)
+  local have = petRankFor(ability)
+  if have == nil then return rank > 0 and WHITE or GREY end
+  if rank == 0 and have == 0 then return GREY end
+  if have > rank then return ORANGE end -- it knows more than the plan: only untraining removes it
+  if have == rank then return GREEN end
+  return YELLOW
+end
+
+local function createPlanRow(i)
+  local row = CreateFrame("Button", nil, planner.content)
+  row:SetHeight(PLAN_ROW_H)
+  row:SetPoint("TOPLEFT", 0, -(i - 1) * PLAN_ROW_H)
+  row:SetPoint("RIGHT", planner.content, "RIGHT", 0, 0)
+  row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+  row.selected = row:CreateTexture(nil, "BACKGROUND")
+  row.selected:SetAllPoints()
+  row.selected:SetColorTexture(1, 1, 1, 0.15)
+  row.icon = row:CreateTexture(nil, "ARTWORK")
+  row.icon:SetSize(18, 18)
+  row.icon:SetPoint("LEFT", 4, 0)
+  row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+  row.tp = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  row.tp:SetPoint("RIGHT", -4, 0)
+  row.tp:SetWidth(34)
+  row.tp:SetJustifyH("RIGHT")
+  row.lvl = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  row.lvl:SetPoint("RIGHT", row.tp, "LEFT", -2, 0)
+  row.lvl:SetWidth(34)
+  row.lvl:SetJustifyH("RIGHT")
+  row.plus = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+  row.plus:SetSize(20, 18)
+  row.plus:SetPoint("RIGHT", row.lvl, "LEFT", -6, 0)
+  row.plus:SetText("+")
+  row.rank = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  row.rank:SetPoint("RIGHT", row.plus, "LEFT", -2, 0)
+  row.rank:SetWidth(36)
+  row.rank:SetJustifyH("CENTER")
+  row.minus = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+  row.minus:SetSize(20, 18)
+  row.minus:SetPoint("RIGHT", row.rank, "LEFT", -2, 0)
+  row.minus:SetText("-")
+  row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  row.name:SetPoint("LEFT", row.icon, "RIGHT", 6, 0)
+  row.name:SetPoint("RIGHT", row.minus, "LEFT", -4, 0)
+  row.name:SetJustifyH("LEFT")
+  row.name:SetWordWrap(false)
+  row:SetScript("OnClick", function(self)
+    if self.ability then planSelected = self.ability; W.Refresh() end
+  end)
+  row.plus:SetScript("OnClick", function() changeRank(row.ability, 1, IsShiftKeyDown()) end)
+  row.minus:SetScript("OnClick", function() changeRank(row.ability, -1, IsShiftKeyDown()) end)
+  return row
+end
+
+local function setPlanRow(row, item, plan, spent, budget)
+  row.ability = item.ability
+  if item.header then
+    row.icon:Hide()
+    row.plus:Hide(); row.minus:Hide()
+    row.name:SetFontObject("GameFontNormal")
+    row.name:SetText(item.header)
+    row.name:SetTextColor(1, 0.82, 0)
+    row.rank:SetText(""); row.lvl:SetText(""); row.tp:SetText("")
+    row.selected:Hide()
+    return
+  end
+  local ability = item.ability
+  local info = ns.Abilities[ability]
+  local rank, max = plan.ranks[ability] or 0, ns.Pets.MaxRankAt(ability, plan.level)
+  row.icon:Show()
+  row.icon:SetTexture(iconOf({ ability = ability, rank = math.max(rank, 1) }))
+  row.icon:SetDesaturated(rank == 0)
+  row.name:SetFontObject("GameFontHighlight")
+  row.name:SetText(ability)
+  local c = planRowColor(ability, rank)
+  row.name:SetTextColor(c[1], c[2], c[3])
+  row.rank:SetText(("%d/%d"):format(rank, max))
+  row.rank:SetTextColor(unpack(rank == max and max > 0 and GREEN or rank > 0 and WHITE or GREY))
+  row.lvl:SetText(rank > 0 and info.levels[rank] or "")
+  local cost = rank > 0 and ns.costOf(ability, rank)
+  row.tp:SetText(rank == 0 and "" or (cost == nil and "?") or (cost == 0 and "Free") or cost)
+  row.minus:Show(); row.plus:Show()
+  row.minus:SetEnabled(rank > 0)
+  local nextCost = rank < max and ns.costOf(ability, rank + 1)
+  row.plus:SetEnabled(rank < max and (spent - (cost or 0) + (nextCost or 0)) <= budget)
+  row.selected:SetShown(ability == planSelected)
+end
+
+local function updatePlanner()
+  local plan = currentPlan()
+  local family = ns.Pets.TargetFamily(planTarget)
+  local spent, complete = ns.Pets.PlanCost(plan)
+  local budget = ns.Pets.PlanBudget(plan)
+  local left = budget - spent
+
+  planner.target:SetText(planTargetName(planTarget) .. "  |TInterface\\Buttons\\Arrow-Down-Up:12|t")
+  if not planner.level:HasFocus() then planner.level:SetText(plan.level) end
+  local lc = (left < 0 and RED) or (left == 0 and GREEN) or YELLOW
+  planner.points:SetText(("Points %s%d|r / %d  %s(%s)|r"):format(hex(lc), spent, budget, hex(lc),
+    left < 0 and ("%d over"):format(-left) or left == 0 and "none left" or ("%d left"):format(left)))
+  if not complete then planner.points:SetText(planner.points:GetText() .. " |cff8c8c8c+?|r") end
+  local rec = ns.Pets.TargetRecord(planTarget)
+  planner.fromPet:SetEnabled(rec ~= nil and rec.abilities ~= nil)
+
+  local items = {}
+  local active, passive = ns.Pets.PlanAbilities(family)
+  items[#items + 1] = { header = "Active abilities" }
+  for _, a in ipairs(active) do items[#items + 1] = { ability = a } end
+  items[#items + 1] = { header = "Passive abilities" }
+  for _, a in ipairs(passive) do items[#items + 1] = { ability = a } end
+  for i, item in ipairs(items) do
+    planRows[i] = planRows[i] or createPlanRow(i)
+    setPlanRow(planRows[i], item, plan, spent, budget)
+    planRows[i]:Show()
+  end
+  for i = #items + 1, #planRows do planRows[i]:Hide() end
+  planner.content:SetHeight(#items * PLAN_ROW_H)
+end
+
+-- The menu of what can be planned: my pets, then any family
+local function togglePlanMenu()
+  local menu = planner.menu
+  if menu:IsShown() then menu:Hide() return end
+  for _, b in ipairs(menu.buttons) do b:Hide() end
+  local entries = {}
+  for _, p in ipairs(ns.Pets.All()) do
+    entries[#entries + 1] = { text = ("%s  |cff8c8c8c%s, %s|r"):format(p.rec.name or "?", p.rec.family or "?",
+      p.current and "out" or (p.rec.stabled and "stabled" or "not out")), target = p.key, wide = true }
+  end
+  local families = {}
+  for family in pairs(ns.Families) do families[#families + 1] = family end
+  table.sort(families)
+  entries[#entries + 1] = { heading = "Any pet of a family" }
+  for _, family in ipairs(families) do entries[#entries + 1] = { text = family, target = ns.Pets.FamilyTarget(family) } end
+
+  local y, col, width = -10, 0, 260
+  for i, e in ipairs(entries) do
+    local b = menu.buttons[i]
+    if not b then
+      b = CreateFrame("Button", nil, menu)
+      b:SetHeight(18)
+      b:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+      b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+      b.text:SetPoint("LEFT", 4, 0)
+      b.text:SetJustifyH("LEFT")
+      menu.buttons[i] = b
+    end
+    b:ClearAllPoints()
+    if e.heading or e.wide then
+      if col == 1 then y, col = y - 18, 0 end
+      b:SetPoint("TOPLEFT", 10, y)
+      b:SetWidth(width - 20)
+      y = y - 18
+    else
+      b:SetPoint("TOPLEFT", 10 + col * (width - 20) / 2, y)
+      b:SetWidth((width - 20) / 2)
+      if col == 1 then y = y - 18 end
+      col = 1 - col
+    end
+    b.text:SetText(e.heading and (hex({ 1, 0.82, 0 }) .. e.heading .. "|r") or e.text)
+    b:SetEnabled(e.target ~= nil)
+    b:SetScript("OnClick", function()
+      planTarget, planSelected = e.target, nil
+      menu:Hide()
+      W.Refresh()
+    end)
+    b:Show()
+  end
+  if col == 1 then y = y - 18 end
+  menu:SetSize(width, -y + 10)
+  menu:Show()
+end
+
+local function createPlanner()
+  planner = CreateFrame("Frame", nil, frame, "BackdropTemplate")
+  planner:SetAllPoints(frame.left)
+  -- above the list and the buttons it binds to Blizzard's rows, so no click reaches them
+  planner:SetFrameLevel(frame.left:GetFrameLevel() + 20)
+  planner:EnableMouse(true)
+  planner:SetBackdrop({ bgFile = SOLID, edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 12,
+    insets = { left = 3, right = 3, top = 3, bottom = 3 } })
+  planner:SetBackdropColor(0.07, 0.07, 0.08, 1)
+  planner:SetBackdropBorderColor(0.4, 0.4, 0.4, 1)
+  planner:Hide()
+
+  planner.target = CreateFrame("Button", nil, planner, "UIPanelButtonTemplate")
+  planner.target:SetSize(190, 22)
+  planner.target:SetPoint("TOPLEFT", 8, -8)
+  planner.target:SetScript("OnClick", togglePlanMenu)
+  planner.target:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
+    GameTooltip:AddLine("Plan for", 1, 0.82, 0)
+    GameTooltip:AddLine("One of your pets (each keeps its own plan), or any pet of a family, to plan one you haven't tamed yet.", 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  planner.target:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+  local levelLabel = planner:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  levelLabel:SetPoint("LEFT", planner.target, "RIGHT", 12, 0)
+  levelLabel:SetText("Level")
+  planner.level = CreateFrame("EditBox", nil, planner, "InputBoxTemplate")
+  planner.level:SetSize(28, 20)
+  planner.level:SetPoint("LEFT", levelLabel, "RIGHT", 8, 0)
+  planner.level:SetAutoFocus(false)
+  planner.level:SetNumeric(true)
+  planner.level:SetMaxLetters(2)
+  local function applyLevel(self)
+    local plan = currentPlan()
+    local level = tonumber(self:GetText())
+    if level and level > 0 then ns.Pets.SetPlanLevel(plan, level) end
+    self:ClearFocus()
+    W.Refresh()
+  end
+  planner.level:SetScript("OnEnterPressed", applyLevel)
+  planner.level:SetScript("OnEditFocusLost", function(self) if self:GetText() ~= tostring(currentPlan().level) then applyLevel(self) end end)
+  planner.level:SetScript("OnEscapePressed", function(self) self:SetText(currentPlan().level); self:ClearFocus() end)
+  planner.level:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
+    GameTooltip:AddLine("Pet level", 1, 0.82, 0)
+    GameTooltip:AddLine(("The plan's points are this level x %d (loyalty %d, the most). Plan for %d to see the final build, or a lower level for what to train on the way."):format(
+      ns.Pets.PlanPointsPerLevel, ns.Pets.MaxLoyalty, ns.Pets.MaxLevel()), 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  planner.level:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+  planner.points = planner:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  planner.points:SetPoint("TOPLEFT", planner.target, "BOTTOMLEFT", 2, -8)
+
+  planner.reset = CreateFrame("Button", nil, planner, "UIPanelButtonTemplate")
+  planner.reset:SetSize(60, 20)
+  planner.reset:SetPoint("TOPRIGHT", -8, -8)
+  planner.reset:SetText("Reset")
+  planner.reset:SetScript("OnClick", function()
+    wipe(currentPlan().ranks)
+    W.Refresh()
+  end)
+  planner.fromPet = CreateFrame("Button", nil, planner, "UIPanelButtonTemplate")
+  planner.fromPet:SetSize(70, 20)
+  planner.fromPet:SetPoint("TOPRIGHT", planner.reset, "BOTTOMRIGHT", 0, -4)
+  planner.fromPet:SetText("From pet")
+  planner.fromPet:SetScript("OnClick", function()
+    ns.Pets.PlanFromPet(currentPlan(), ns.Pets.TargetRecord(planTarget))
+    W.Refresh()
+  end)
+  planner.fromPet:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
+    GameTooltip:AddLine("Start the plan from what this pet knows now.", 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  planner.fromPet:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+  -- column titles
+  local colTP = planner:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  colTP:SetPoint("TOPRIGHT", -32, -64)
+  colTP:SetWidth(34)
+  colTP:SetJustifyH("RIGHT")
+  colTP:SetText("TP")
+  local colLevel = planner:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  colLevel:SetPoint("RIGHT", colTP, "LEFT", -2, 0)
+  colLevel:SetWidth(34)
+  colLevel:SetJustifyH("RIGHT")
+  colLevel:SetText("Level")
+  local colRank = planner:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  colRank:SetPoint("RIGHT", colLevel, "LEFT", -22, 0)
+  colRank:SetWidth(36)
+  colRank:SetText("Rank")
+
+  planner.scroll, planner.content = makeScroll("BeastTrainerPlannerScroll", planner)
+  planner.scroll:SetPoint("TOPLEFT", 6, -80)
+  planner.scroll:SetPoint("BOTTOMRIGHT", -28, 6)
+  planner.scroll:HookScript("OnSizeChanged", function(_, w) planner.content:SetWidth(w) end)
+
+  planner.menu = CreateFrame("Frame", nil, planner, "BackdropTemplate")
+  planner.menu:SetPoint("TOPLEFT", planner.target, "BOTTOMLEFT", 0, -2)
+  planner.menu:SetFrameStrata("DIALOG")
+  planner.menu:SetBackdrop({ bgFile = SOLID, edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 14,
+    insets = { left = 4, right = 4, top = 4, bottom = 4 } })
+  planner.menu:SetBackdropColor(0.05, 0.05, 0.06, 0.97)
+  planner.menu:EnableMouse(true)
+  planner.menu.buttons = {}
+  planner.menu:Hide()
+  planner:SetScript("OnHide", function() planner.menu:Hide() end)
+end
+
+renderPlanner = function()
+  writer:Reset()
+  frame.detailHeader:Hide()
+  local plan = currentPlan()
+  local P = ns.Pets
+  local rec = P.TargetRecord(planTarget)
+
+  if planSelected and ns.Abilities[planSelected] then
+    local ability, info = planSelected, ns.Abilities[planSelected]
+    local rank, max = plan.ranks[ability] or 0, P.MaxRankAt(ability, plan.level)
+    writer:Line(ability, { 1, 0.82, 0 }, "GameFontNormalLarge")
+    writer:AddLine(rank > 0 and ("Planned: rank %d of %d, %s TP"):format(rank, #info.levels, tostring(ns.costOf(ability, rank) or "?"))
+      or "Not in the plan.", LABEL[1], LABEL[2], LABEL[3])
+    local have = petRankFor(ability)
+    if have and have > 0 then
+      writer:AddLine(("%s knows rank %d."):format(rec.name or "Your pet", have),
+        unpack(have > rank and ORANGE or GREEN))
+    end
+    -- the description once, with the numbers that change between ranks as X; the amounts go in the table
+    local texts, loaded = {}, true
+    for r = 1, #info.levels do
+      texts[r] = rankDescription(ability, r)
+      if not texts[r] then loaded = false end
+    end
+    local general, column, amounts
+    if loaded then general, column, amounts = P.RankEffects(texts) end
+    writer:Space(6)
+    if general then
+      writer:AddLine(general)
+    elseif loaded then
+      writer:AddLine(texts[rank > 0 and rank or 1]) -- one rank only, or ranks worded differently
+    else
+      writer:AddLine("Loading the description...", GREY[1], GREY[2], GREY[3])
+    end
+    writer:Space(10)
+
+    local known = ns.charDB.known[ability] or {}
+    local widths = amounts and { 0.13, 0.13, 0.13, 0.25, 0.36 } or { 0.16, 0.16, 0.16, 0.52 }
+    local gold = { 1, 0.82, 0 }
+    local head = amounts and { "Rank", "Level", "TP", column, "Status" } or { "Rank", "Level", "TP", "Status" }
+    local headColors = {}
+    for i = 1, #head do headColors[i] = gold end
+    writer:Columns(head, widths, headColors, "GameFontNormalSmall")
+    for r, lvl in ipairs(info.levels) do
+      local cost = ns.costOf(ability, r)
+      local status, c
+      if r > max then status, c = ("above level %d"):format(plan.level), GREY
+      elseif have and have >= r then status, c = "pet has it", GREEN
+      elseif info.trainer then status, c = known[r] and "you know it" or "Pet Trainer", WHITE
+      elseif known[r] then status, c = "you know it", WHITE
+      else status, c = "tame a beast", RED end
+      local tc = r == rank and WHITE or LABEL
+      local cells = { (r == rank and "> " or "") .. r, lvl, cost == nil and "?" or cost == 0 and "free" or cost }
+      local colors = { tc, tc, tc }
+      if amounts then cells[#cells + 1] = amounts[r]; colors[#colors + 1] = tc end
+      cells[#cells + 1] = status
+      colors[#colors + 1] = c
+      writer:Columns(cells, widths, colors, r == rank and "GameFontHighlight" or "GameFontHighlightSmall")
+    end
+    if rank > 0 and not (known[rank] or info.trainer) then
+      writer:Space(10)
+      ns.addTeachers(writer, ability, rank, 12)
+    end
+    writer:Space(10)
+    writer:AddLine("- and + change the planned rank (Shift-click: none or the highest).",
+      GREY[1], GREY[2], GREY[3])
+    detailContent:SetHeight(math.max(1, writer.y))
+    return
+  end
+
+  local spent, complete = P.PlanCost(plan)
+  local budget = P.PlanBudget(plan)
+  writer:Line(("Plan for %s"):format(planTargetName(planTarget)), { 1, 0.82, 0 }, "GameFontNormalLarge")
+  writer:AddLine(("At level %d and loyalty %d (the most), a pet has %d training points: %d per level."):format(
+    plan.level, P.MaxLoyalty, budget, P.PlanPointsPerLevel), LABEL[1], LABEL[2], LABEL[3])
+  writer:Space(6)
+  writer:Pair("Planned", (complete and "%d TP" or "at least %d TP"):format(spent))
+  local left = budget - spent
+  writer:Pair(left < 0 and "Over the points by" or "Left over", math.abs(left), (left < 0 and RED) or (left == 0 and GREEN) or YELLOW)
+  if left > 0 then
+    writer:AddLine("Points left over are wasted: another rank or a passive could use them.", LABEL[1], LABEL[2], LABEL[3])
+  end
+  local summary = {}
+  for ability, rank in pairs(plan.ranks) do summary[#summary + 1] = { ability, rank } end
+  table.sort(summary, function(a, b) return a[1] < b[1] end)
+  if #summary > 0 then
+    writer:Space(8)
+    writer:AddHeading("Abilities")
+    for _, s in ipairs(summary) do
+      local cost = ns.costOf(s[1], s[2])
+      writer:Pair(s[1], ("rank %d, %s TP"):format(s[2], cost == nil and "?" or cost == 0 and "free" or tostring(cost)))
+    end
+  else
+    writer:Space(8)
+    writer:AddLine("Nothing planned yet: add ranks with + in the list.", GREY[1], GREY[2], GREY[3])
+  end
+
+  if rec then
+    local train, extra = P.PlanDiff(plan, rec)
+    writer:Space(10)
+    writer:AddHeading(("%s now"):format(rec.name or "Your pet"))
+    if not rec.abilities then
+      writer:AddLine("Not seen yet: summon it once to compare.", GREY[1], GREY[2], GREY[3])
+    elseif #train == 0 and #extra == 0 then
+      writer:AddLine("It knows exactly the plan.", GREEN[1], GREEN[2], GREEN[3])
+    else
+      for _, t in ipairs(train) do
+        writer:Pair(t.ability, t.from > 0 and ("rank %d to %d"):format(t.from, t.rank) or ("learn rank %d"):format(t.rank), YELLOW)
+      end
+      if #extra > 0 then
+        local names = {}
+        for _, x in ipairs(extra) do
+          names[#names + 1] = x.planned > 0 and ("%s %d (plan: %d)"):format(x.ability, x.rank, x.planned) or ("%s %d"):format(x.ability, x.rank)
+        end
+        writer:Space(4)
+        writer:Line("Beyond the plan: " .. table.concat(names, ", "), ORANGE, "GameFontHighlight")
+        writer:AddLine(("Only untraining at a Pet Trainer takes these back (%s): the pet forgets everything, then you teach it the plan."):format(
+          P.Money(P.UntrainCost(rec))), LABEL[1], LABEL[2], LABEL[3])
+      end
+    end
+    if (rec.level or 0) < plan.level then
+      writer:AddLine(("It is level %d: ranks above that wait until it levels."):format(rec.level or 0), LABEL[1], LABEL[2], LABEL[3])
+    end
+  end
+  writer:Space(10)
+  writer:AddLine("Click an ability for its ranks and where to learn them.", GREY[1], GREY[2], GREY[3])
+  detailContent:SetHeight(math.max(1, writer.y))
 end
 
 local function createFrame()
@@ -1314,14 +1814,14 @@ local function createFrame()
     else
       GameTooltip:AddLine("No limit on active abilities on this server.", 0.75, 0.75, 0.75, true)
     end
-    local plan = ns.Pets.Plan()
+    local summary, plan = ns.Pets.PlanSummary()
     GameTooltip:AddLine(" ")
-    if #plan > 0 then
-      local cost, complete = ns.Pets.CostOf(plan)
-      GameTooltip:AddDoubleLine("Plan", table.concat(plan, ", "), 1, 0.82, 0, 1, 1, 1)
-      GameTooltip:AddDoubleLine(" ", (complete and "%d TP at today's ranks" or "at least %d TP"):format(cost), 1, 1, 1, 0.75, 0.75, 0.75)
+    if #summary > 0 then
+      local cost, complete = ns.Pets.PlanCost(plan)
+      GameTooltip:AddDoubleLine("Plan", table.concat(summary, ", "), 1, 0.82, 0, 1, 1, 1)
+      GameTooltip:AddDoubleLine(" ", (complete and "%d of %d TP" or "at least %d of %d TP"):format(cost, ns.Pets.PlanBudget(plan)), 1, 1, 1, 0.75, 0.75, 0.75)
     else
-      GameTooltip:AddLine("No plan yet: select an active ability and press \"Add to plan\".", 0.75, 0.75, 0.75, true)
+      GameTooltip:AddLine("No plan yet: open the Planner.", 0.75, 0.75, 0.75, true)
     end
     local untrainCost = ns.Pets.UntrainCost()
     GameTooltip:AddDoubleLine("Untrain at a Pet Trainer", ns.Pets.Money(untrainCost), 1, 0.82, 0, 1, 1, 1)
@@ -1349,12 +1849,14 @@ local function createFrame()
   local cb3 = makeCheckbox("Other families", "showAllFamilies", cb2.label, 12)
   local cb4 = makeCheckbox("Above my level", "showUpcoming", cb3.label, 12)
   local cb5 = makeCheckbox("Tame here", "onlyHere", cb4.label, 12)
+  frame.filters = { searchBox, cb1, cb2, cb3, cb4, cb5 } -- hidden while the planner is open
   frame.petsButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
   frame.petsButton:SetSize(80, 20)
   frame.petsButton:SetPoint("LEFT", cb5.label, "RIGHT", 14, 0)
   frame.petsButton:SetText("My pets")
   frame.petsButton:SetScript("OnClick", function()
-    petsMode = not petsMode
+    petsMode = not (petsMode and not plannerMode)
+    plannerMode = false
     W.Refresh()
   end)
 
@@ -1430,21 +1932,6 @@ local function createFrame()
   header.fieldGuide:SetSize(HEADER_BUTTON_W, 20)
   header.fieldGuide:SetPoint("TOPRIGHT", 0, -2)
   header.fieldGuide:SetText("Field Guide")
-  header.plan = CreateFrame("Button", nil, header, "UIPanelButtonTemplate")
-  header.plan:SetSize(HEADER_BUTTON_W, 20)
-  header.plan:SetPoint("TOPRIGHT", 0, -2)
-  header.plan:SetScript("OnClick", function()
-    if current then ns.Pets.TogglePlan(current.ability) end
-  end)
-  header.plan:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
-    GameTooltip:AddLine("This pet's plan", 1, 0.82, 0)
-    GameTooltip:AddLine(((ns.MaxActive and ("Mark up to %d active abilities"):format(ns.MaxActive) or "Mark the active abilities") ..
-      " you want this pet to end up with. They get a star in the list, the confirmation warns before a slot goes to " ..
-      "anything else, and the untrain calculator re-teaches them."), 1, 1, 1, true)
-    GameTooltip:Show()
-  end)
-  header.plan:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
   header.fieldGuide:SetScript("OnClick", function()
     if current then ns.openTeacherWindow(current.ability, current.rank) end
@@ -1463,6 +1950,8 @@ local function createFrame()
     detailContent:SetWidth(w)
     if active then renderDetail(current) end
   end)
+
+  createPlanner()
 
   -- footer
   frame.closeButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
@@ -1517,8 +2006,29 @@ local function createFrame()
   end)
   frame.optionsButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
+  frame.planButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+  frame.planButton:SetSize(80, 22)
+  frame.planButton:SetPoint("LEFT", frame.optionsButton, "RIGHT", 6, 0)
+  frame.planButton:SetText("Planner")
+  frame.planButton:SetScript("OnClick", function()
+    plannerMode = not plannerMode
+    petsMode = false
+    if plannerMode then
+      planTarget, planSelected = ns.Pets.CurrentKey() or planTarget, nil
+      selectedKey = nil -- nothing to train from the planner
+    end
+    W.Refresh()
+  end)
+  frame.planButton:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText("Planner")
+    GameTooltip:AddLine("Plan the abilities and ranks a pet should end up with, within its training points at max loyalty, like a talent calculator. Click again to go back to training.", 1, 1, 1, true)
+    GameTooltip:Show()
+  end)
+  frame.planButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
   frame.footer = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  frame.footer:SetPoint("LEFT", frame.optionsButton, "RIGHT", 10, 0)
+  frame.footer:SetPoint("LEFT", frame.planButton, "RIGHT", 10, 0)
   frame.footer:SetPoint("RIGHT", frame.reason, "LEFT", -10, 0)
   frame.footer:SetJustifyH("LEFT")
   frame.footer:SetWordWrap(false)
@@ -1604,6 +2114,10 @@ function W.Refresh()
   end
   updateHeader()
   updateList()
+  planner:SetShown(plannerMode)
+  if plannerMode then updatePlanner() end
+  for _, f in ipairs(frame.filters) do f:SetShown(not plannerMode) end
+  frame.planButton:SetText(plannerMode and "Training" or "Planner")
   renderDetail(current)
   updateFooter(stats)
   applyButtonState()

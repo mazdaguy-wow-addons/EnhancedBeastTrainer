@@ -77,6 +77,17 @@ function ns.TrainingPoints()
   return total, type(spent) == "number" and spent or 0
 end
 
+-- The pet's spent training points, only when the game really says (nil otherwise, never a guess)
+---@return integer|nil spent
+---@return integer|nil total
+function ns.SpentPoints()
+  local pointsFn = petInfo("GetPetTrainingPoints")
+  if not pointsFn then return nil end
+  local ok, total, spent = pcall(pointsFn)
+  if not ok or not plain(total, spent) or type(spent) ~= "number" or type(total) ~= "number" then return nil end
+  return spent, total
+end
+
 function ns.PetLoyalty()
   local loyaltyFn = petInfo("GetPetLoyalty")
   if not loyaltyFn then return nil end

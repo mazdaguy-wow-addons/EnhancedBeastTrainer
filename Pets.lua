@@ -7,7 +7,7 @@ if select(2, UnitClass("player")) ~= "HUNTER" then return end
 --   * loyalty and the training point forecast: total points = pet level x (loyalty level - 1)
 --   * untraining at a Pet Trainer: how often, and what the next one costs (10s, 50s, 1g, 2g,
 --     ... up to 10g, rising each time for the same pet)
---   * the hunter's plan: the active abilities wanted for this pet
+--   * the plan (the planner): which rank of each ability a pet should end up with
 --   * the "ready to train" reminder
 -- Pets are told apart by name and family (the game gives nothing steadier to Classic addons).
 
@@ -93,8 +93,21 @@ function P.Record()
   rec.name, rec.family, rec.level = UnitName("pet"), ns.petFamily(), UnitLevel("pet")
   rec.loyalty = P.LoyaltyText() or rec.loyalty
   rec.stabled = false
-  -- the spellbook can be empty for a moment after summoning: keep what was there
+  -- the spellbook can be empty for a moment after summoning: keep what was there. But an empty
+  -- spellbook with no training point spent is a pet that knows nothing: untrained. Forever's Pet
+  -- Trainer untrains without Blizzard's ConfirmPetUnlearn, so that is how the untrain is noticed.
   local trained = ns.petTrainedRanks()
+  local spent, total = ns.SpentPoints()
+  -- (a total of 0 too may just be the points not filled in yet)
+  if not next(trained) and not rec.untrainedAt and spent == 0 and (total or 0) > 0 then
+    if rec.abilities and next(rec.abilities) then
+      rec.untrains = (rec.untrains or 0) + 1
+      rec.lastUntrainCost = rec.offeredUntrainCost or rec.lastUntrainCost
+      rec.offeredUntrainCost = nil
+      rec.notified = {}
+    end
+    rec.untrainedAt = time()
+  end
   if next(trained) or rec.untrainedAt then
     rec.abilities = trained
     if next(trained) then rec.untrainedAt = nil end
@@ -271,35 +284,252 @@ function P.Money(copper)
 end
 
 ---------------------------------------------------------------------------
--- The plan: active abilities wanted for this pet
+-- The plan (the planner): which rank of each ability a pet should end up with, like a talent
+-- calculator. A pet's points are spent on the highest rank of each ability it knows, so a plan
+-- costs the sum of its ranks' costs; at max loyalty a pet gets (6 - 1) = 5 points per level.
+-- Plans are kept per pet (its record's key) and per family ("family:Cat", for a pet not tamed
+-- yet), in BeastTrainerCharDB.plans.
 ---------------------------------------------------------------------------
 
-function P.Plan(rec)
-  rec = rec or P.Current()
-  local list = {}
-  for ability in pairs(rec and rec.plan or {}) do list[#list + 1] = ability end
-  table.sort(list)
-  return list
+P.PlanPointsPerLevel = P.MaxLoyalty - 1
+
+local function plans()
+  ns.charDB.plans = ns.charDB.plans or {}
+  return ns.charDB.plans
+end
+
+function P.FamilyTarget(family) return "family:" .. family end
+
+-- The family a plan target is for: the pet's, or the one named
+function P.TargetFamily(target)
+  if not target then return nil end
+  local family = target:match("^family:(.+)$")
+  if family then return family end
+  local rec = pets()[target]
+  return rec and rec.family or target:match("|(.+)$")
+end
+
+-- The pet's record for a pet target (nil for a family)
+function P.TargetRecord(target)
+  return target and not target:match("^family:") and pets()[target] or nil
+end
+
+-- What the planner opens on: the pet that is out, else the first remembered one, else a Cat
+function P.DefaultTarget()
+  local key = P.CurrentKey()
+  if key then return key end
+  local all = P.All()
+  if all[1] then return all[1].key end
+  return P.FamilyTarget("Cat")
+end
+
+-- Every ability a family can learn: its own and the Pet Trainer's, active ones first
+---@return string[] active, string[] passive
+function P.PlanAbilities(family)
+  local active, passive, seen = {}, {}, {}
+  local function add(ability)
+    if seen[ability] or not ns.Abilities[ability] then return end
+    seen[ability] = true
+    table.insert(ns.isPassive(ability) and passive or active, ability)
+  end
+  for _, ability in ipairs(ns.Families[family] or {}) do add(ability) end
+  for _, ability in ipairs(ns.TrainerAbilities or {}) do add(ability) end
+  table.sort(active)
+  table.sort(passive)
+  return active, passive
+end
+
+-- Highest rank of an ability a pet of this level can have
+function P.MaxRankAt(ability, level)
+  return ns.highestRankAt(ability, level)
+end
+
+-- A target's plan, created on first use: a pet's starts from what it knows (up to the plan's level)
+function P.PlanFor(target)
+  if not target then return nil end
+  local plan = plans()[target]
+  if plan then return plan end
+  plan = { level = P.MaxLevel(), ranks = {} }
+  local rec = P.TargetRecord(target)
+  -- before 3.8: a pet's plan was a set of active abilities ({ Bite = true }): take each at its top rank
+  if rec and type(rec.plan) == "table" then
+    for ability, wanted in pairs(rec.plan) do
+      if wanted == true and ns.Abilities[ability] then plan.ranks[ability] = P.MaxRankAt(ability, plan.level) end
+    end
+    rec.plan = nil
+  elseif rec and rec.abilities then
+    for ability, rank in pairs(rec.abilities) do
+      if ns.Abilities[ability] then plan.ranks[ability] = math.min(rank, P.MaxRankAt(ability, plan.level)) end
+    end
+  end
+  plans()[target] = plan
+  return plan
+end
+
+function P.PlanBudget(plan) return (plan and plan.level or P.MaxLevel()) * P.PlanPointsPerLevel end
+
+-- Training points a plan spends
+---@return integer points
+---@return boolean complete false when a rank's cost isn't known
+function P.PlanCost(plan)
+  local total, complete = 0, true
+  for ability, rank in pairs(plan and plan.ranks or {}) do
+    if rank > 0 then
+      local cost = ns.costOf(ability, rank)
+      if cost then total = total + cost else complete = false end
+    end
+  end
+  return total, complete
+end
+
+-- Sets an ability's planned rank (0: not in the plan), kept within what the plan's level allows
+function P.SetPlanRank(plan, ability, rank)
+  rank = math.max(0, math.min(rank, P.MaxRankAt(ability, plan.level)))
+  plan.ranks[ability] = rank > 0 and rank or nil
+  return rank
+end
+
+-- After the plan's level changed: ranks above it come down
+function P.SetPlanLevel(plan, level)
+  plan.level = math.max(1, math.min(level, P.MaxLevel()))
+  for ability, rank in pairs(plan.ranks) do
+    local max = P.MaxRankAt(ability, plan.level)
+    if rank > max then plan.ranks[ability] = max > 0 and max or nil end
+  end
+end
+
+-- The plan made from what a pet knows now
+function P.PlanFromPet(plan, rec)
+  wipe(plan.ranks)
+  for ability, rank in pairs(rec and rec.abilities or {}) do
+    if ns.Abilities[ability] then P.SetPlanRank(plan, ability, rank) end
+  end
+end
+
+-- Every rank of an ability has the same description but for its numbers ("Increases your pet's
+-- Stamina by 3." ... "by 33."). From all ranks' texts: the text once with the numbers that change
+-- as X, a name for them (Damage, Armor, ...), and each rank's values ("4-6", "240").
+---@param texts string[] one description per rank, all present
+---@return string|nil general, string column, string[] amounts (nil when the texts don't line up)
+local function numbersIn(text)
+  local out = {}
+  local pos = 1
+  while true do
+    local s, e = text:find("%d+", pos)
+    if not s then break end
+    -- thousands ("1,240") and decimals ("2.5"), but not a sentence's comma or full stop
+    while text:find("^,%d%d%d", e + 1) do e = e + 4 end
+    local decimals = text:match("^%.%d+", e + 1)
+    if decimals then e = e + #decimals end
+    out[#out + 1] = { s = s, e = e, v = text:sub(s, e) }
+    pos = e + 1
+  end
+  return out
+end
+
+local UNITS = { { "damage", "Damage" }, { "armor", "Armor" }, { "stamina", "Stamina" }, { "health", "Health" },
+  { "resist", "Resistance" }, { "threat", "Threat" }, { "speed", "Speed" }, { "attack power", "Attack power" } }
+
+function P.RankEffects(texts)
+  local first = texts[1]
+  if not first or #texts < 2 then return nil end
+  local base = numbersIn(first)
+  local all = {}
+  for r, text in ipairs(texts) do
+    all[r] = numbersIn(text)
+    if #all[r] ~= #base then return nil end -- not the same sentence
+  end
+  local varies = {}
+  for i = 1, #base do
+    for r = 2, #texts do
+      if all[r][i].v ~= base[i].v then varies[i] = true break end
+    end
+  end
+  if not next(varies) then return nil end
+
+  -- groups of changing numbers: a "N to M" pair is one range
+  local groups, i = {}, 1
+  while i <= #base do
+    if varies[i] then
+      local g = { i }
+      if varies[i + 1] and first:sub(base[i].e + 1, base[i + 1].s - 1) == " to " then g[2] = i + 1 end
+      groups[#groups + 1] = g
+      i = i + #g
+    else
+      i = i + 1
+    end
+  end
+
+  -- the general text: each group as X (rebuilt from the end so positions stay right)
+  local general = first
+  for gi = #groups, 1, -1 do
+    local g = groups[gi]
+    local stop = base[g[#g]].e
+    if general:sub(stop + 1, stop + 1) == "%" then stop = stop + 1 end -- the % goes with the amount
+    general = general:sub(1, base[g[1]].s - 1) .. "X" .. general:sub(stop + 1)
+  end
+
+  -- each rank's values, a "%" kept with its number
+  local amounts = {}
+  for r, text in ipairs(texts) do
+    local parts = {}
+    for _, g in ipairs(groups) do
+      local a, b = all[r][g[1]], all[r][g[#g]]
+      local percent = text:sub(b.e + 1, b.e + 1) == "%" and "%" or ""
+      parts[#parts + 1] = (#g == 2 and (a.v .. "-" .. b.v) or a.v) .. percent
+    end
+    amounts[r] = table.concat(parts, " / ")
+  end
+
+  -- what the numbers are: the word right after the first group
+  local column = "Effect"
+  if #groups == 1 then
+    local after = first:sub(base[groups[1][#groups[1]]].e + 1, base[groups[1][#groups[1]]].e + 30):lower()
+    local before = first:sub(math.max(1, base[groups[1][1]].s - 30), base[groups[1][1]].s - 1):lower()
+    for _, u in ipairs(UNITS) do
+      if after:find(u[1], 1, true) or before:find(u[1], 1, true) then column = u[2] break end
+    end
+  end
+  return general, column, amounts
+end
+
+-- The current pet's planned rank of an ability (nil: no plan made for it, 0: not in it)
+function P.PlannedRank(ability, rec)
+  local key = rec and P.Key(rec.name, rec.family) or P.CurrentKey()
+  local plan = key and plans()[key]
+  if not plan or not next(plan.ranks) then return nil end
+  return plan.ranks[ability] or 0
 end
 
 function P.InPlan(ability, rec)
-  rec = rec or P.Current()
-  return rec ~= nil and rec.plan ~= nil and rec.plan[ability] == true
+  return (P.PlannedRank(ability, rec) or 0) > 0
 end
 
--- Adds or removes an ability; false when the plan is already full
-function P.TogglePlan(ability)
-  local rec = P.Record()
-  if not rec then return false end
-  rec.plan = rec.plan or {}
-  if rec.plan[ability] then
-    rec.plan[ability] = nil
-  else
-    if ns.SlotsFull(#P.Plan(rec)) then return false end
-    rec.plan[ability] = true
+-- The abilities in the current pet's plan, as "Bite 8"
+function P.PlanSummary(rec)
+  local key = rec and P.Key(rec.name, rec.family) or P.CurrentKey()
+  local plan = key and plans()[key]
+  local list = {}
+  for ability, rank in pairs(plan and plan.ranks or {}) do list[#list + 1] = ("%s %d"):format(ability, rank) end
+  table.sort(list)
+  return list, plan
+end
+
+-- What a pet still has to train, and what it knows beyond the plan (which only untraining removes)
+---@return table train { { ability, rank, from }, ... } planned ranks above the pet's
+---@return table extra { { ability, rank, planned }, ... } abilities or ranks the plan doesn't have
+function P.PlanDiff(plan, rec)
+  local train, extra, have = {}, {}, rec and rec.abilities or {}
+  for ability, rank in pairs(plan.ranks) do
+    if (have[ability] or 0) < rank then train[#train + 1] = { ability = ability, rank = rank, from = have[ability] or 0 } end
   end
-  ns.Window.Refresh()
-  return true
+  for ability, rank in pairs(have) do
+    local planned = plan.ranks[ability] or 0
+    if rank > planned then extra[#extra + 1] = { ability = ability, rank = rank, planned = planned } end
+  end
+  table.sort(train, function(a, b) return a.ability < b.ability end)
+  table.sort(extra, function(a, b) return a.ability < b.ability end)
+  return train, extra
 end
 
 -- Highest rank the pet could have now: at or below its level, and known by the hunter
@@ -377,7 +607,10 @@ function P.CheckReady(announce)
   local rec = P.Record()
   if not rec then return end
   rec.notified = rec.notified or {}
+  -- also quiet while the pet is untrained: every rank it knew is "ready" again, and announcing them
+  -- all would flood the screen. They are marked as announced, so retraining stays quiet too.
   local quiet = not announce or not ns.Options.Get("readyReminder") or (ns.Host and ns.Host.IsOpen and ns.Host.IsOpen())
+    or rec.untrainedAt ~= nil
   for _, r in ipairs(P.TrainableNow()) do
     local key = r.ability .. ":" .. r.rank
     if not rec.notified[key] then
