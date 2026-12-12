@@ -1,16 +1,21 @@
-"""Writes ../Data_Trueshot.lua from the TrueshotLodge addon installed next to this one.
+"""Writes ../Data_Trueshot.lua from the TrueshotLodge addon installed in WoW Forever's AddOns folder.
 
 TrueshotLodge keeps its data private to itself, so Enhanced Beast Trainer can't read it in game; it
 ships a copy of the part it needs. Run this after updating TrueshotLodge:
 
-    python tools/gen_trueshot.py
+    python tools/gen_trueshot.py [<Forever Interface/AddOns>]
 """
 import json
 import re
+import sys
 from pathlib import Path
 
 ADDON = Path(__file__).resolve().parent.parent
-TSL = ADDON.parent / "TrueshotLodge"
+FOREVER_ADDONS = Path(r"C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns")
+# next to this addon when the repo sits in AddOns, else the given or usual Forever AddOns folder
+_addons = Path(sys.argv[1]) if len(sys.argv) > 1 else (
+    ADDON.parent if (ADDON.parent / "TrueshotLodge").is_dir() else FOREVER_ADDONS)
+TSL = _addons / "TrueshotLodge"
 OUT = ADDON / "Data_Trueshot.lua"
 
 TOKEN = re.compile(
