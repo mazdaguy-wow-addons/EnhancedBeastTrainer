@@ -1,9 +1,8 @@
 # Enhanced Beast Trainer
 
-## Unreleased
+## 3.8.1
 
-- Planner: free ranks read "rank 3, free" (not "free TP").
-- The right pane's text starts at the top in the Planner and My pets, without the empty band left by the ability header.
+- Fix: Planner wording for free ranks, and an empty band above the right pane's text.
 
 ## 3.8.0
 
