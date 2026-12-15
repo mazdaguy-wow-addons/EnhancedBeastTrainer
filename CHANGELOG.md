@@ -1,5 +1,9 @@
 # Enhanced Beast Trainer
 
+## 3.8.2
+
+- Fix: Beast teachers updated from Trueshot Lodge 1.60.1.53.
+
 ## 3.8.1
 
 - Fix: Planner wording for free ranks, and an empty band above the right pane's text.
