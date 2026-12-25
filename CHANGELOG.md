@@ -1,5 +1,9 @@
 # Enhanced Beast Trainer
 
+## 3.8.3
+
+- Fix: Trueshot Lodge data updated to Trueshot Lodge 1.60.1.55 (nothing in it changed), so the options no longer say it's out of date.
+
 ## 3.8.2
 
 - Fix: Beast teachers updated from Trueshot Lodge 1.60.1.53.
